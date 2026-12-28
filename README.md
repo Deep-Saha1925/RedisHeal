@@ -105,6 +105,18 @@ npm test         # automated tests (no Docker needed)
 
 Settings can be overridden with environment variables; see `config.js`.
 
+## MiniRedis
+
+`npm run mini-redis` starts a small server on port 6380 that answers `PING`.
+
+To monitor it, turn recovery off so RedisHeal does not restart the Docker Redis. In a second Command Prompt:
+
+```bat
+set "REDIS_PORT=6380"
+set "RECOVERY_ENABLED=false"
+npm start
+```
+
 ## Development roadmap
 
 ### Phase 1: controller
@@ -121,7 +133,7 @@ Settings can be overridden with environment variables; see `config.js`.
 ## Next steps
 
 1. Run the Docker checks above and note the results here.
-2. Phase 2: MiniRedis TCP server answering `PING`.
+2. Phase 2 (done): MiniRedis TCP server answering `PING`.
 3. Phase 3: RESP subset with `GET`, `SET` and `DEL`.
 4. Phase 4: persistence and server lifecycle.
 5. Phase 5: run RedisHeal against MiniRedis with failure experiments.
