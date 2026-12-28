@@ -2,29 +2,36 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const currentFile = fileURLToPath(import.meta.url);
-const projectDirectory = path.dirname(currentFile);
+import { config } from './config.js';
 
+const projectDirectory = path.dirname(fileURLToPath(import.meta.url));
 const logDirectory = path.join(projectDirectory, 'logs');
 const logFile = path.join(logDirectory, 'redisheal.log');
 
-// Create the logs folder automatically if it doesn't exist.
 fs.mkdirSync(logDirectory, { recursive: true });
 
-export function log(message, level = 'INFO') {
+export function log(message, level = 'INFO', fields = {}) {
     const timestamp = new Date().toISOString();
 
-    const logEntry = `[${timestamp}] [${level}] ${message}`;
+    const logEntry = config.logFormat === 'json'
+        ? JSON.stringify({ timestamp, level, message, ...fields })
+        : `[${timestamp}] [${level}] ${message}`;
 
     console.log(logEntry);
 
-    fs.appendFileSync(logFile, logEntry + '\n', 'utf8');
+    // A full disk or locked file must not stop monitoring.
+    try {
+        fs.appendFileSync(logFile, logEntry + '\n', 'utf8');
+    } catch (error) {
+        console.error(`Could not write log file: ${error.message}`);
+    }
 }
 
 export function logState(previousState, nextState, reason) {
     log(
         `STATE ${previousState} -> ${nextState} | ${reason}`,
-        'STATE'
+        'STATE',
+        { from: previousState, to: nextState, reason }
     );
 }
 
