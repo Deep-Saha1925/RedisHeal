@@ -9,6 +9,11 @@ console.log(`Total health checks:          ${stats.totalChecks}`);
 console.log(`Successful checks:            ${stats.successfulChecks}`);
 console.log(`Failed checks:                ${stats.failedChecks}`);
 
+const successRate = stats.totalChecks === 0
+    ? 0
+    : (stats.successfulChecks / stats.totalChecks) * 100;
+
+console.log(`Success rate:                 ${successRate.toFixed(1)} %`);
 console.log(`Average response latency:     ${stats.averageLatencyMs} ms`);
 
 console.log(`Recovery attempts:             ${stats.recoveryAttempts}`);
