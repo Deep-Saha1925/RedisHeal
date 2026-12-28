@@ -18,5 +18,6 @@ export const config = Object.freeze({
     recoveryThreshold: number('RECOVERY_THRESHOLD', 2),
     cooldownMs: number('COOLDOWN_MS', 30000),
     maxRecoveryAttempts: number('MAX_RECOVERY_ATTEMPTS', 3),
+    recoveryEnabled: process.env.RECOVERY_ENABLED !== 'false',
     logFormat: process.env.LOG_FORMAT ?? 'text'
 });
