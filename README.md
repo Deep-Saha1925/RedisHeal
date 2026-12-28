@@ -94,33 +94,37 @@ npm pkg set type=module
 
 The `type: module` setting enables ES module syntax (`import` / `export`) in `.js` files.
 
-## Current learning files
+## Running
 
-```text
-RedisHeal/
-├── package.json
-├── health-check.js   # One-shot TCP health check (learning exercise)
-├── monitor.js        # Continuous monitor (in progress; test before use)
-└── README.md
+```powershell
+npm start        # continuous monitor
+npm run health   # one-shot check
+npm run stats    # saved statistics
+npm test         # automated tests (no Docker needed)
 ```
 
-The exact files present in your local working tree may differ as implementation progresses.
+Settings can be overridden with environment variables; see `config.js`.
 
 ## Development roadmap
 
-- [x] Create project and configure Node.js ES modules.
-- [x] Run Redis 7 in Docker and verify `PING` returns `PONG`.
-- [x] Explore a one-shot TCP health check using Node.js `node:net`.
-- [ ] Implement and test continuous health checks.
-- [ ] Prevent overlapping checks and handle graceful shutdown.
-- [ ] Add explicit state transitions and reliable threshold logic.
-- [ ] Add structured logs and latency measurements.
-- [ ] Implement safe recovery with limits, cooldowns, and verification.
-- [ ] Write automated tests for healthy, unavailable, and recovering states.
-- [ ] Build a miniature Redis-like TCP server.
-- [ ] Implement a small RESP subset and basic key-value commands.
-- [ ] Explore persistence and server lifecycle management.
-- [ ] Integrate RedisHeal with MiniRedis and run failure experiments.
+### Phase 1: controller
+
+- [x] Node.js ES modules and Redis 7 in Docker.
+- [x] One-shot and continuous TCP health checks.
+- [x] No overlapping checks; graceful shutdown.
+- [x] Explicit state transitions and thresholds.
+- [x] Text or JSON logs, latency and statistics.
+- [x] Recovery with cooldown, attempt limit and verification.
+- [x] Automated tests for the check, state machine and recovery policy.
+- [ ] Verify against real Docker: stop, pause and restart the container.
+
+## Next steps
+
+1. Run the Docker checks above and note the results here.
+2. Phase 2: MiniRedis TCP server answering `PING`.
+3. Phase 3: RESP subset with `GET`, `SET` and `DEL`.
+4. Phase 4: persistence and server lifecycle.
+5. Phase 5: run RedisHeal against MiniRedis with failure experiments.
 
 ## Engineering principles
 
