@@ -7,7 +7,9 @@
   "scripts": {
     "start": "node monitor.js",
     "monitor": "node monitor.js",
-    "stats": "node stats-view.js"
+    "stats": "node stats-view.js",
+    "health": "node health-check.js",
+    "test": "node --test"
   },
   "keywords": [
     "redis",
@@ -16,5 +18,8 @@
     "monitoring"
   ],
   "author": "",
-  "license": "MIT"
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  }
 }
