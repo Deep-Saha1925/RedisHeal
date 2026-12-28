@@ -44,13 +44,18 @@ let stats = loadStats();
 function saveStats() {
     const temporaryFile = `${statsFile}.tmp`;
 
-    fs.writeFileSync(
-        temporaryFile,
-        JSON.stringify(stats, null, 2),
-        'utf8'
-    );
+    // Windows can briefly lock the file; losing one write is acceptable.
+    try {
+        fs.writeFileSync(
+            temporaryFile,
+            JSON.stringify(stats, null, 2),
+            'utf8'
+        );
 
-    fs.renameSync(temporaryFile, statsFile);
+        fs.renameSync(temporaryFile, statsFile);
+    } catch (error) {
+        console.error('Could not save statistics:', error.message);
+    }
 }
 
 export function recordCheck(success, latencyMs) {
