@@ -57,7 +57,9 @@ async function check() {
         if (transition) handleTransition(transition);
 
         // Not awaited: checks continue while Docker restarts.
-        if (machine.state === STATES.UNHEALTHY) void recoverRedis();
+        if (config.recoveryEnabled && machine.state === STATES.UNHEALTHY) {
+            void recoverRedis();
+        }
     } finally {
         checkInProgress = false;
     }
