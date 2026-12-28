@@ -1,76 +1,84 @@
-
 import { execFile } from 'node:child_process';
 
+import { config } from './config.js';
 import { log, logError } from './logger.js';
-
-import {
-    recordRecoveryAttempt,
-    recordDockerRestartResult
-} from './stats.js';
-
-const CONTAINER_NAME = 'redisheal-redis';
-const COOLDOWN_MS = 30000;
-
-let recoveryInProgress = false;
-let lastRecoveryTime = 0;
+import { recordRecoveryAttempt, recordDockerRestartResult } from './stats.js';
 
 function runDockerCommand(args) {
     return new Promise((resolve, reject) => {
-        execFile(
-            'docker',
-            args,
-            { timeout: 15000 },
-            (error, stdout, stderr) => {
-                if (error) {
-                    reject(new Error(stderr.trim() || error.message));
-                    return;
-                }
-
-                resolve(stdout.trim());
+        execFile('docker', args, { timeout: 15000 }, (error, stdout, stderr) => {
+            if (error) {
+                reject(new Error(stderr.trim() || error.message));
+                return;
             }
-        );
+
+            resolve(stdout.trim());
+        });
     });
 }
 
-export async function recoverRedis() {
-    if (recoveryInProgress) {
-        log('Recovery already in progress. Skipping.');
-        return false;
-    }
+export function createRecovery({
+    containerName,
+    cooldownMs,
+    maxAttempts,
+    run = runDockerCommand,
+    now = Date.now,
+    logger = { log, logError },
+    onAttempt = recordRecoveryAttempt,
+    onResult = recordDockerRestartResult
+}) {
+    let inProgress = false;
+    let lastAttemptAt = -Infinity;
+    let attempts = 0;
+    let gaveUp = false;
 
-    const now = Date.now();
+    return {
+        async recover() {
+            if (inProgress || now() - lastAttemptAt < cooldownMs) return false;
 
-    if (now - lastRecoveryTime < COOLDOWN_MS) {
-        log('Recovery cooldown active. Skipping restart.');
-        return false;
-    }
+            if (attempts >= maxAttempts) {
+                if (!gaveUp) {
+                    logger.logError(`Giving up after ${attempts} restart attempts. Manual action needed.`);
+                    gaveUp = true;
+                }
+                return false;
+            }
 
-    recoveryInProgress = true;
-    lastRecoveryTime = now;
+            inProgress = true;
+            lastAttemptAt = now();
+            attempts++;
+            onAttempt();
 
-    recordRecoveryAttempt();
+            try {
+                logger.log(`Restarting Docker container: ${containerName} (attempt ${attempts}/${maxAttempts})`, 'RECOVERY');
+                const output = await run(['restart', containerName]);
+                onResult(true, output);
+                logger.log('Restart command completed; waiting for verification.', 'RECOVERY');
+                return true;
+            } catch (error) {
+                onResult(false, error.message);
+                logger.logError(`Redis recovery failed: ${error.message}`);
+                return false;
+            } finally {
+                inProgress = false;
+            }
+        },
 
-    try {
-        log(`Restarting Docker container: ${CONTAINER_NAME}`, 'RECOVERY');
-
-        const output = await runDockerCommand([
-            'restart',
-            CONTAINER_NAME
-        ]);
-
-        recordDockerRestartResult(true, output);
-
-        log(`Docker restart command completed: ${output}`, 'RECOVERY');
-        log('Waiting for monitor to verify Redis health.', 'RECOVERY');
-
-        return true;
-    } catch (error) {
-        recordDockerRestartResult(false, error.message);
-
-        logError(`Redis recovery failed: ${error.message}`);
-
-        return false;
-    } finally {
-        recoveryInProgress = false;
-    }
+        // Call after verified recovery. Returns how many restarts were tried.
+        reset() {
+            const used = attempts;
+            attempts = 0;
+            gaveUp = false;
+            return used;
+        }
+    };
 }
+
+const recovery = createRecovery({
+    containerName: config.containerName,
+    cooldownMs: config.cooldownMs,
+    maxAttempts: config.maxRecoveryAttempts
+});
+
+export const recoverRedis = () => recovery.recover();
+export const resetRecovery = () => recovery.reset();
