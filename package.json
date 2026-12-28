@@ -9,6 +9,7 @@
     "monitor": "node monitor.js",
     "stats": "node stats-view.js",
     "health": "node health-check.js",
+    "mini-redis": "node mini-redis/index.js",
     "test": "node --test"
   },
   "keywords": [
