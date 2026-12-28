@@ -1,192 +1,66 @@
-
-import net from 'node:net';
-import { performance } from 'node:perf_hooks';
-
-import { recoverRedis } from './recovery.js';
+import { config } from './config.js';
+import { pingRedis } from './redis-check.js';
+import { createStateMachine, STATES } from './state-machine.js';
+import { recoverRedis, resetRecovery } from './recovery.js';
 import { log, logState } from './logger.js';
+import { recordCheck, recordIncident, recordSuccessfulRecovery } from './stats.js';
 
-import {
-    recordCheck,
-    recordIncident,
-    recordSuccessfulRecovery
-} from './stats.js';
+const machine = createStateMachine(config);
 
-const REDIS_HOST = '127.0.0.1';
-const REDIS_PORT = 6379;
-
-const CHECK_INTERVAL_MS = 3000;
-const CHECK_TIMEOUT_MS = 2000;
-
-const FAILURE_THRESHOLD = 3;
-const RECOVERY_THRESHOLD = 2;
-
-const STATES = Object.freeze({
-    HEALTHY: 'HEALTHY',
-    SUSPECT: 'SUSPECT',
-    UNHEALTHY: 'UNHEALTHY',
-    RECOVERING: 'RECOVERING'
-});
-
-let currentState = STATES.HEALTHY;
-let consecutiveFailures = 0;
-let consecutiveSuccesses = 0;
 let checkInProgress = false;
 let shuttingDown = false;
+let inOutage = false;
 let intervalId;
 
-function transitionTo(nextState, reason) {
-    if (currentState === nextState) return;
+function handleTransition({ from, to, reason }) {
+    logState(from, to, reason);
 
-    const previousState = currentState;
-    currentState = nextState;
-
-    logState(previousState, nextState, reason);
-
-    if (nextState === STATES.UNHEALTHY) {
+    // One outage is one incident, even if verification fails on the way.
+    if (to === STATES.UNHEALTHY && !inOutage) {
+        inOutage = true;
         recordIncident(reason);
-        log('Automatic recovery triggered.', 'RECOVERY');
-        void recoverRedis();
     }
 
-    if (
-        nextState === STATES.HEALTHY &&
-        previousState === STATES.RECOVERING
-    ) {
-        recordSuccessfulRecovery();
-        log('Redis recovery verified successfully.', 'RECOVERY');
+    if (to === STATES.HEALTHY && inOutage) {
+        inOutage = false;
+
+        if (resetRecovery() > 0) recordSuccessfulRecovery();
+
+        log('Redis recovery verified.', 'RECOVERY');
     }
 }
 
-function recordSuccess(latencyMs) {
-    consecutiveFailures = 0;
-    consecutiveSuccesses++;
-
-    if (currentState === STATES.UNHEALTHY) {
-        transitionTo(
-            STATES.RECOVERING,
-            'Redis responded; verifying recovery'
-        );
-        return;
-    }
-
-    if (currentState === STATES.RECOVERING) {
-        if (consecutiveSuccesses >= RECOVERY_THRESHOLD) {
-            transitionTo(
-                STATES.HEALTHY,
-                `${consecutiveSuccesses} consecutive successful checks`
-            );
-        } else {
-            log(
-                `Recovery verification: ${consecutiveSuccesses}/${RECOVERY_THRESHOLD}`,
-                'RECOVERY'
-            );
-        }
-        return;
-    }
-
-    if (currentState === STATES.SUSPECT) {
-        transitionTo(STATES.HEALTHY, 'Redis responded successfully again');
-    }
-
-    log(`Redis PONG | ${latencyMs.toFixed(2)} ms`);
-}
-
-function recordFailure(reason) {
-    consecutiveSuccesses = 0;
-    consecutiveFailures++;
-
-    if (currentState === STATES.UNHEALTHY) {
-        log(`Redis remains unhealthy: ${reason}`, 'WARNING');
-
-        // The recovery module enforces a 30-second cooldown.
-        void recoverRedis();
-        return;
-    }
-
-    if (currentState === STATES.RECOVERING) {
-        transitionTo(
-            STATES.UNHEALTHY,
-            `Recovery verification failed: ${reason}`
-        );
-        return;
-    }
-
-    if (consecutiveFailures >= FAILURE_THRESHOLD) {
-        transitionTo(
-            STATES.UNHEALTHY,
-            `${consecutiveFailures} consecutive failures: ${reason}`
-        );
-        return;
-    }
-
-    transitionTo(
-        STATES.SUSPECT,
-        `Failure ${consecutiveFailures}/${FAILURE_THRESHOLD}: ${reason}`
-    );
-}
-
-function checkRedis() {
+async function check() {
     if (shuttingDown || checkInProgress) return;
 
     checkInProgress = true;
 
-    const startedAt = performance.now();
+    try {
+        const { ok, reason, latencyMs } = await pingRedis({
+            host: config.host,
+            port: config.port,
+            timeoutMs: config.checkTimeoutMs
+        });
 
-    const socket = net.createConnection({
-        host: REDIS_HOST,
-        port: REDIS_PORT
-    });
+        if (shuttingDown) return;
 
-    let completed = false;
+        recordCheck(ok, latencyMs);
 
-    function finish(success, reason = '') {
-        if (completed) return;
-
-        completed = true;
-        socket.destroy();
-        checkInProgress = false;
-
-        const latencyMs = performance.now() - startedAt;
-
-        recordCheck(success, latencyMs);
-
-        if (success) {
-            recordSuccess(latencyMs);
+        if (ok) {
+            log(`Redis PONG | ${latencyMs.toFixed(2)} ms`, 'INFO', { latencyMs });
         } else {
             log(`Health check failed: ${reason}`, 'WARNING');
-            recordFailure(reason);
         }
+
+        const transition = ok ? machine.success() : machine.failure(reason);
+
+        if (transition) handleTransition(transition);
+
+        // Not awaited: checks continue while Docker restarts.
+        if (machine.state === STATES.UNHEALTHY) void recoverRedis();
+    } finally {
+        checkInProgress = false;
     }
-
-    socket.setTimeout(CHECK_TIMEOUT_MS);
-
-    socket.once('connect', () => {
-        socket.write('PING\r\n');
-    });
-
-    socket.once('data', (data) => {
-        const response = data.toString().trim();
-
-        if (response === '+PONG') {
-            finish(true);
-        } else {
-            finish(
-                false,
-                `Unexpected Redis response: ${JSON.stringify(response)}`
-            );
-        }
-    });
-
-    socket.once('timeout', () => {
-        finish(false, `Timeout after ${CHECK_TIMEOUT_MS} ms`);
-    });
-
-    socket.once('error', (error) => {
-        finish(
-            false,
-            `${error.code ?? 'SOCKET_ERROR'}: ${error.message}`
-        );
-    });
 }
 
 function shutdown() {
@@ -194,18 +68,13 @@ function shutdown() {
 
     shuttingDown = true;
     clearInterval(intervalId);
-
     log('RedisHeal monitor shutting down.');
 }
 
-log('RedisHeal monitoring system started.');
-log(`Target: ${REDIS_HOST}:${REDIS_PORT}`);
-log(`Check interval: ${CHECK_INTERVAL_MS} ms`);
-log(`Failure threshold: ${FAILURE_THRESHOLD}`);
-log(`Recovery threshold: ${RECOVERY_THRESHOLD}`);
+log(`RedisHeal started | ${config.host}:${config.port} | every ${config.checkIntervalMs} ms`);
 
 process.once('SIGINT', shutdown);
 process.once('SIGTERM', shutdown);
 
-checkRedis();
-intervalId = setInterval(checkRedis, CHECK_INTERVAL_MS);
+check();
+intervalId = setInterval(check, config.checkIntervalMs);
